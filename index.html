@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>NC Parcels + Land Cover Map</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+  <style>
+    body, html, #map { margin:0; padding:0; height:100%; }
+    .control-box {
+      position: absolute;
+      top: 10px; left: 10px;
+      background: white;
+      padding: 6px;
+      border-radius: 4px;
+      box-shadow: 0 1px 6px rgba(0,0,0,0.3);
+      z-index: 1000;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div class="control-box">
+    <button id="toggleLC">Toggle Land Cover</button>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // Base map layers
+    const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap'
+    });
+    const esriSat = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19, attribution: 'Esri' }
+    );
+
+    // Create map
+    const map = L.map('map', {
+      center: [35.5, -79],   // center somewhere in NC
+      zoom: 7,
+      layers: [osm]
+    });
+
+    // Parcel layer — from NC OneMap FeatureServer
+    // We’ll load via GeoJSON query
+    const parcelLayer = L.geoJSON(null, {
+      style: { color: '#FF7800', weight: 1, fillOpacity: 0.1 },
+      onEachFeature: (feature, layer) => {
+        const props = feature.properties || {};
+        let popup = '<b>Parcel Info</b><br>';
+        for (const key in props) {
+          popup += `<b>${key}</b>: ${props[key]}<br>`;
+        }
+        layer.bindPopup(popup);
+      }
+    }).addTo(map);
+
+    // Function to fetch parcels via REST (FeatureServer)
+    async function loadParcels(bounds) {
+      // bounds in latlngs, convert to WGS84 envelope
+      const bbox = bounds.toBBoxString(); // "west,south,east,north"
+      const url = `https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/FeatureServer/1/query?` +
+        `where=1=1&outFields=*&geometryType=esriGeometryEnvelope&geometry=${bbox}&inSR=4326&outSR=4326&f=geojson`;
+      try {
+        const resp = await fetch(url);
+        const gj = await resp.json();
+        parcelLayer.clearLayers();
+        parcelLayer.addData(gj);
+      } catch (err) {
+        console.error('Error loading parcels:', err);
+      }
+    }
+
+    // On map zoom / move end, load parcels in view
+    map.on('moveend', () => {
+      loadParcels(map.getBounds());
+    });
+    // initial load
+    loadParcels(map.getBounds());
+
+    // Land cover (NLCD) via WMS (USGS / MRLC)
+    const nlcdLayer = L.tileLayer.wms('https://mrlc.gov/geoserver/mrlc_display/wms', {
+      layers: 'NLCD_2019_Land_Cover_L48',
+      format: 'image/png',
+      transparent: true,
+      attribution: 'NLCD 2019',
+      opacity: 0.6
+    });
+
+    // Toggle button
+    document.getElementById('toggleLC').onclick = () => {
+      if (map.hasLayer(nlcdLayer)) {
+        map.removeLayer(nlcdLayer);
+      } else {
+        nlcdLayer.addTo(map);
+      }
+    };
+
+    // Optionally add satellite toggle on double-click or via control
+    map.on('dblclick', () => {
+      if (map.hasLayer(esriSat)) {
+        map.removeLayer(esriSat);
+        osm.addTo(map);
+      } else {
+        map.removeLayer(osm);
+        esriSat.addTo(map);
+      }
+    });
+  </script>
+</body>
+</html>
